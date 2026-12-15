@@ -190,9 +190,17 @@ Settings -> Trusted publishing: org/user `pierskarsenbarg`, repository
 `effect-pulumi`, workflow filename `publish.yml`, allowed actions
 `npm publish`) - not something visible from this repo. This needed the
 package to already exist on the registry, which is why the very first
-release (`v0.1.0`) went out on a classic `NPM_TOKEN` secret instead; that
-secret is kept, unused, as a rollback until an OIDC-authenticated publish has
-actually succeeded on a real tag - not deleted preemptively.
+release (`v0.1.0`) went out on a classic `NPM_TOKEN` secret instead. OIDC has
+since been confirmed on a real tag - `v0.3.0`'s registry publisher is
+`GitHub Actions <npm-oidc-no-reply@github.com>`, with a SLSA provenance
+attestation - and the `NPM_TOKEN` secret has been deleted. Check the same
+publisher field after a release to confirm OIDC is still in use.
+
+**Keep `registry-url` on the `publish` job's `setup-node` step.** It makes
+`setup-node` write an `.npmrc` with a placeholder `NODE_AUTH_TOKEN` (a dummy
+value, not a credential), which looks like leftover token auth and may be
+behind the "tokens that bypass 2FA" notice in the publish log. Removing it has
+broken OIDC publishing here before, so don't "clean it up".
 
 Trusted publishing needs npm CLI >=11.5.1. That's why `publish` runs on Node
 24 while `test` stays on Node 22: Node 22's bundled npm (10.9.8 as of
