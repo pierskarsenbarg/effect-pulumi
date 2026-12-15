@@ -194,6 +194,20 @@ function resolveLiftedArgs(args: unknown): Effect.Effect<unknown, PulumiError> {
   );
 }
 
+/** The codegen'd type token where there is one; components have none (their
+ * type is whatever string the author passes to `super`), so use the class name. */
+const resourceTypeOf = (Ctor: Function): string => {
+  const token = (Ctor as { __pulumiType?: unknown }).__pulumiType;
+  return typeof token === "string" ? token : Ctor.name;
+};
+
+const constructionError = (Ctor: Function, name: string, cause: unknown) =>
+  new PulumiError({
+    cause,
+    resourceType: resourceTypeOf(Ctor),
+    resourceName: name,
+  });
+
 function wrapCustomResourceCtor(
   Ctor: new (...args: any[]) => pulumi.CustomResource
 ) {
@@ -202,7 +216,7 @@ function wrapCustomResourceCtor(
       const resolvedArgs = yield* resolveLiftedArgs(args);
       return yield* Effect.try({
         try: () => new Ctor(name, resolvedArgs, opts),
-        catch: (cause) => new PulumiError({ cause }),
+        catch: (cause) => constructionError(Ctor, name, cause),
       });
     });
 }
@@ -213,7 +227,7 @@ function wrapComponentResourceCtor(
   return (name: string, args?: unknown, opts?: unknown) =>
     Effect.try({
       try: () => new Ctor(name, args, opts),
-      catch: (cause) => new PulumiError({ cause }),
+      catch: (cause) => constructionError(Ctor, name, cause),
     });
 }
 

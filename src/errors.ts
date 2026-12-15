@@ -21,12 +21,20 @@ export class PulumiError extends Data.TaggedError("PulumiError")<{
   /** The original thrown value or rejection reason, unwrapped and unmodified.
    * Not necessarily an `Error`. */
   readonly cause: unknown;
+  /** Set when a wrapped resource constructor threw: the Pulumi type token
+   * (e.g. `"aws:s3/bucket:Bucket"`), or the class name for a component. */
+  readonly resourceType?: string;
+  /** Set alongside `resourceType`: the name the resource was given. */
+  readonly resourceName?: string;
 }> {
   /** Derived so anything reading `.message` - plain logging, test failure
    * output, non-Effect error handling - sees the underlying failure instead
-   * of an empty string. */
+   * of an empty string. Prefixed with the resource when known. */
   get message(): string {
-    return describeCause(this.cause);
+    const cause = describeCause(this.cause);
+    return this.resourceType === undefined
+      ? cause
+      : `${this.resourceType} "${this.resourceName}": ${cause}`;
   }
 }
 
