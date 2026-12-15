@@ -83,6 +83,11 @@ const program = Effect.gen(function* () {
 export const { id, key } = await Effect.runPromise(program);
 ```
 
+When a resource constructor throws, the `PulumiError` names the resource:
+`resourceType` is the provider's type token (the class name for a
+component) and `resourceName` the name you gave it, so the message reads
+like `aws:s3/bucket:Bucket "assets": <provider error>`.
+
 Pulumi's TypeScript programs default to CommonJS (no `"type": "module"` in
 `package.json`), where top-level `await` isn't available. `fromOutput` and
 `fromOutputs` resolve an Output's real value, which is genuinely

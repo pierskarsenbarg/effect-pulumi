@@ -40,6 +40,9 @@ interface FakeBucketArgs {
 }
 
 class FakeBucket extends pulumi.CustomResource {
+  /** Codegen'd providers carry their type token as this static. */
+  static readonly __pulumiType = "test:index:FakeBucket";
+
   declare public readonly bucketName: pulumi.Output<string>;
   declare public readonly region: pulumi.Output<string>;
   declare public readonly arn: pulumi.Output<string>;
@@ -324,6 +327,30 @@ describe("effectify - CustomResource wrapping", () => {
     })
   );
 
+  it.effect(
+    "tags a constructor failure with the resource's type and name",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          eprovider.storage.FakeBucket("assets", {
+            bucketName: "b",
+            explode: true,
+          })
+        );
+        expect(error.resourceType).toBe("test:index:FakeBucket");
+        expect(error.resourceName).toBe("assets");
+        expect(error.message).toBe(
+          'test:index:FakeBucket "assets": bad args: explode was set'
+        );
+      })
+  );
+
+  it("keeps the bare cause as the message when there is no context", () => {
+    expect(new PulumiError({ cause: new Error("plain") }).message).toBe(
+      "plain"
+    );
+  });
+
   it.effect("supports constructors whose args are optional", () =>
     Effect.gen(function* () {
       const queue = yield* eprovider.storage.FakeQueue("optional-args");
@@ -360,6 +387,10 @@ describe("effectify - Effect-valued arg auto-lifting (CustomResource)", () => {
 
       expect(error).toBeInstanceOf(PulumiError);
       expect(error.cause).toBe("arg blew up");
+      // The failure came from the arg, not the resource being built, so it
+      // must not be attributed to it.
+      expect(error.resourceType).toBeUndefined();
+      expect(error.message).toBe("arg blew up");
     })
   );
 
@@ -499,6 +530,9 @@ describe("effectify - ComponentResource wrapping", () => {
         const error = yield* Effect.flip(effectify(spied).Broken("broken"));
         expect(error).toBeInstanceOf(PulumiError);
         expect((error.cause as Error).message).toContain("component blew up");
+        // Components have no type token, so the class name stands in.
+        expect(error.resourceType).toBe("Broken");
+        expect(error.resourceName).toBe("broken");
       })
   );
 });

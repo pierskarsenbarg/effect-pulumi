@@ -86,6 +86,12 @@ resolves to the unknown sentinel instead of throwing.
 `Input<T>` and safe to lift; `ComponentResource` args are hand-authored and
 may be bare primitives. This asymmetry is deliberate and tested.
 
+**Only constructor throws get resource context.** `PulumiError.resourceType`
+/ `resourceName` are set where `effectify` catches a constructor throw. An
+Effect in an args slot that fails propagates its own error untouched - it
+came from elsewhere (usually `fromOutput`), and tagging it with the resource
+being built would misattribute it.
+
 **Invoke wrapping is call-then-inspect, and that's forced.** There is no
 runtime marker for "this function returns a Promise", so the wrapper calls
 the function and wraps the result only if it's thenable. Consequences to
