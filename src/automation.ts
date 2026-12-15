@@ -30,6 +30,14 @@ import { AutomationError } from "./errors.js";
 // nothing is printed during what may be a multi-minute operation (the text is
 // still captured on the result's `stdout`, and on the error when one is
 // thrown, but only once the operation has finished).
+//
+// preview, up, refresh and destroy are cancellable: interrupting the Effect
+// (`Effect.timeout`, a fiber interrupt, Ctrl-C under NodeRuntime) sends the CLI
+// SIGINT and waits for it to exit. That is Pulumi's graceful cancel - in-flight
+// resource operations finish first, so it may take a while, and anything
+// already created is reconciled by the next up or refresh. A caller's own
+// `signal` in the options still works alongside it. Needs an @pulumi/pulumi
+// whose operation options accept `signal`; older versions ignore it.
 // ---------------------------------------------------------------------------
 
 /** Arguments for an inline program - the Pulumi program is a function in this
@@ -65,6 +73,33 @@ export type StackOptions = InlineStackOptions | LocalStackOptions;
 
 const isLocal = (opts: StackOptions): opts is LocalStackOptions =>
   "workDir" in opts;
+
+/** Run a signal-aware engine operation so that interrupting the Effect stops
+ * it: the signal makes Automation send the CLI SIGINT (a graceful cancel), and
+ * the interruption waits for the CLI to exit so the stack lock is released
+ * before anything downstream - e.g. a teardown finalizer - touches the stack. */
+const cancellable = <A>(
+  stage: AutomationError["stage"],
+  callerSignal: AbortSignal | undefined,
+  run: (signal: AbortSignal) => Promise<A>
+): Effect.Effect<A, AutomationError> =>
+  Effect.suspend(() => {
+    const controller = new AbortController();
+    const signal = callerSignal
+      ? AbortSignal.any([callerSignal, controller.signal])
+      : controller.signal;
+    const promise = (async () => run(signal))();
+    return Effect.tryPromise({
+      try: () => promise,
+      catch: (cause) => new AutomationError({ stage, cause }),
+    }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => controller.abort()).pipe(
+          Effect.andThen(Effect.ignore(Effect.tryPromise(() => promise)))
+        )
+      )
+    );
+  });
 
 /** Select the stack, creating it if it does not exist, and return the handle
  * every other operation here takes.
@@ -116,10 +151,9 @@ export const previewStack = (
   stack: Stack,
   opts?: PreviewOptions
 ): Effect.Effect<PreviewResult, AutomationError> =>
-  Effect.tryPromise({
-    try: () => stack.preview(opts),
-    catch: (cause) => new AutomationError({ stage: "preview", cause }),
-  });
+  cancellable("preview", opts?.signal, (signal) =>
+    stack.preview({ ...opts, signal })
+  );
 
 /** Apply the program: create, update and delete resources to match it.
  *
@@ -129,10 +163,7 @@ export const upStack = (
   stack: Stack,
   opts?: UpOptions
 ): Effect.Effect<UpResult, AutomationError> =>
-  Effect.tryPromise({
-    try: () => stack.up(opts),
-    catch: (cause) => new AutomationError({ stage: "up", cause }),
-  });
+  cancellable("up", opts?.signal, (signal) => stack.up({ ...opts, signal }));
 
 /** Refresh the stack's state from the actual cloud resources, without
  * changing them - what to run when state may have drifted (manual console
@@ -141,10 +172,9 @@ export const refreshStack = (
   stack: Stack,
   opts?: RefreshOptions
 ): Effect.Effect<RefreshResult, AutomationError> =>
-  Effect.tryPromise({
-    try: () => stack.refresh(opts),
-    catch: (cause) => new AutomationError({ stage: "refresh", cause }),
-  });
+  cancellable("refresh", opts?.signal, (signal) =>
+    stack.refresh({ ...opts, signal })
+  );
 
 /** Read the stack's current outputs without running an update. */
 export const stackOutputs = (
@@ -161,10 +191,9 @@ export const destroyStack = (
   stack: Stack,
   opts?: DestroyOptions
 ): Effect.Effect<DestroyResult, AutomationError> =>
-  Effect.tryPromise({
-    try: () => stack.destroy(opts),
-    catch: (cause) => new AutomationError({ stage: "destroy", cause }),
-  });
+  cancellable("destroy", opts?.signal, (signal) =>
+    stack.destroy({ ...opts, signal })
+  );
 
 /** Delete the stack and its configuration and history from the backend.
  *
