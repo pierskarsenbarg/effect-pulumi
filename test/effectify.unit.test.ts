@@ -1,12 +1,14 @@
 import { describe, expect } from "vitest";
 import { it } from "@effect/vitest";
 import * as pulumi from "@pulumi/pulumi";
-import { Deferred, Effect, Exit } from "effect";
+import { Deferred, Effect, Exit, Option } from "effect";
 import type { Effectify } from "../src/index.js";
 import {
   effectify,
   fromOutput,
+  fromOutputOption,
   fromOutputs,
+  fromOutputsOption,
   PulumiError,
 } from "../src/index.js";
 
@@ -534,6 +536,63 @@ describe("effectify - ComponentResource wrapping", () => {
         expect(error.resourceType).toBe("Broken");
         expect(error.resourceName).toBe("broken");
       })
+  );
+});
+
+/** An Output whose value is unknown, as during `preview`. */
+const unknownOutput = <T>() =>
+  pulumi.output(pulumi.unknown) as unknown as pulumi.Output<T>;
+
+describe("output bridge - preview unknowns", () => {
+  it.effect("fromOutputOption yields Some for a known value", () =>
+    Effect.gen(function* () {
+      const value = yield* fromOutputOption(pulumi.output("hello"));
+      expect(value).toEqual(Option.some("hello"));
+    })
+  );
+
+  it.effect("fromOutputOption yields None for an unknown value", () =>
+    Effect.gen(function* () {
+      const value: Option.Option<string> =
+        yield* fromOutputOption(unknownOutput<string>());
+      expect(Option.isNone(value)).toBe(true);
+    })
+  );
+
+  it.effect("fromOutputOption yields None when an unknown is nested", () =>
+    Effect.gen(function* () {
+      const value = yield* fromOutputOption(
+        pulumi.output({ host: "a", port: pulumi.unknown }) as pulumi.Output<{
+          host: string;
+          port: number;
+        }>
+      );
+      expect(Option.isNone(value)).toBe(true);
+    })
+  );
+
+  it.effect("fromOutputsOption keeps known fields and marks unknown ones", () =>
+    Effect.gen(function* () {
+      const { id, arn } = yield* fromOutputsOption({
+        id: pulumi.output("bucket-id"),
+        arn: unknownOutput<string>(),
+      });
+      const typed: Option.Option<string> = arn;
+      expect(id).toEqual(Option.some("bucket-id"));
+      expect(Option.isNone(typed)).toBe(true);
+    })
+  );
+
+  it.effect("rejections still fail with PulumiError", () =>
+    Effect.gen(function* () {
+      const rejected = pulumi.output(
+        Promise.reject(new Error("output blew up"))
+      );
+      const single = yield* Effect.flip(fromOutputOption(rejected));
+      expect(single).toBeInstanceOf(PulumiError);
+      const many = yield* Effect.flip(fromOutputsOption({ r: rejected }));
+      expect(many).toBeInstanceOf(PulumiError);
+    })
   );
 });
 
