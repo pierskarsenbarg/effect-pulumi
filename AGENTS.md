@@ -101,6 +101,10 @@ for `*Output` variants to pass through - the type mapping only rewrites
 it before every `up` doubles the work), and no operation may substitute a
 default `onOutput` (it silences all progress). Also, `teardownStack` must not
 remove a stack whose destroy failed - that orphans live resources.
+preview/up/refresh/destroy must abort their signal on interrupt *and* wait
+for the CLI to exit before the interruption completes - otherwise a teardown
+finalizer races the stack lock. Cancellation uses the operation `signal`, not
+`stack.cancel()`, which only works on the Pulumi Cloud backend.
 
 ## Lint and format
 
