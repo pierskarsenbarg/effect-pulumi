@@ -17,7 +17,8 @@ dependencies.
 | `src/effectify.ts` | The core. Proxies a provider package; lifts `Effect`s in args |
 | `src/output-bridge.ts` | `fromOutput` / `fromOutputs` - `Output<T>` → `Effect` |
 | `src/automation.ts` | Automation API lifecycle wrappers |
-| `src/errors.ts` | `PulumiError`, `AutomationError` |
+| `src/config.ts` | `getConfig` / `requireConfig` / `getSecret` / `requireSecret` - config → `Effect`, Schema-decoded |
+| `src/errors.ts` | `PulumiError`, `AutomationError`, `ConfigError` |
 | `examples/`, `test/` | Not shipped - excluded from the build and the tarball |
 
 ## Commands

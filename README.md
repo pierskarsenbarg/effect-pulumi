@@ -112,6 +112,36 @@ inline program and deploy it from the same process.
 
 For projects you can deploy as-is, see [`examples/`](examples/).
 
+## Config
+
+`getConfig` / `requireConfig` read stack config as Effects, optionally
+decoding the raw string with an Effect `Schema`. `getSecret` /
+`requireSecret` do the same but return the value as a secret `Output`.
+
+```ts
+import { Effect, Schema } from "effect";
+import { getConfig, requireConfig, requireSecret } from "effect-pulumi";
+
+const program = Effect.gen(function* () {
+  const name = yield* requireConfig("name"); // string
+  const port = yield* getConfig("port", Schema.FiniteFromString); // number | undefined
+  const tags = yield* requireConfig(
+    "tags",
+    Schema.fromJsonString(Schema.Record(Schema.String, Schema.String))
+  );
+  const token = yield* requireSecret("apiToken"); // Output<string>, secret
+});
+```
+
+As with `pulumi.Config.get`, a missing key makes `getConfig` / `getSecret`
+yield `undefined`; the `require*` variants fail with
+`ConfigError { reason: "missing" }`. A value that doesn't match the schema
+fails with `ConfigError { reason: "invalid" }` either way. Pass
+`{ namespace: "aws" }` as the third argument to read another namespace.
+
+Prefer `Schema.FiniteFromString` over `Schema.NumberFromString` for numbers:
+in Effect 4 the latter decodes non-numeric strings to `NaN` instead of failing.
+
 ## Automation API
 
 `deploy` runs `createOrSelectStack` → config → `up` as one pipeline, returning
