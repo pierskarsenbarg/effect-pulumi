@@ -11,6 +11,19 @@ interface PromisableOutput<T> {
   readonly isKnown: Promise<boolean>;
 }
 
+/** Pulumi derives `isKnown`, `isSecret` and `allResources` from the value's
+ * promise, so when the value rejects they reject too - unobserved, which
+ * surfaces as unhandled rejections even though the caller gets a
+ * `PulumiError`. Mark them handled before reading. */
+const internalOf = <T>(output: pulumi.Output<T>): PromisableOutput<T> => {
+  const fields = output as unknown as Record<string, unknown>;
+  for (const key of ["isKnown", "isSecret", "allResources"]) {
+    const derived = fields[key];
+    if (derived instanceof Promise) derived.catch(() => {});
+  }
+  return output as unknown as PromisableOutput<T>;
+};
+
 /**
  * Lift a single Output into an Effect.
  *
@@ -37,7 +50,7 @@ export const fromOutput = <T>(
   output: pulumi.Output<T>
 ): Effect.Effect<T, PulumiError> =>
   Effect.tryPromise({
-    try: () => (output as unknown as PromisableOutput<T>).promise(true),
+    try: () => internalOf(output).promise(true),
     catch: (cause) => new PulumiError({ cause }),
   });
 
@@ -83,7 +96,7 @@ export const fromOutputOption = <T>(
 ): Effect.Effect<Option.Option<T>, PulumiError> =>
   Effect.tryPromise({
     try: async () => {
-      const internal = output as unknown as PromisableOutput<T>;
+      const internal = internalOf(output);
       const [value, isKnown] = await Promise.all([
         internal.promise(true),
         internal.isKnown,
