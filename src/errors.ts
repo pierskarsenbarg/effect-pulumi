@@ -70,3 +70,18 @@ export class AutomationError extends Data.TaggedError("AutomationError")<{
     return `${this.stage} failed: ${describeCause(this.cause)}`;
   }
 }
+
+/** A config value was missing (from a `require*` reader) or failed to decode
+ * against its schema. `key` is fully qualified, e.g. `"my-project:port"`. */
+export class ConfigError extends Data.TaggedError("ConfigError")<{
+  readonly key: string;
+  readonly reason: "missing" | "invalid";
+  readonly cause?: unknown;
+}> {
+  get message(): string {
+    const base = `config "${this.key}" is ${this.reason}`;
+    return this.cause === undefined
+      ? base
+      : `${base}: ${describeCause(this.cause)}`;
+  }
+}
