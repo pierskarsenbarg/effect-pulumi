@@ -6,6 +6,9 @@ import { PulumiError } from "./errors.js";
  * of an Output, but it is not part of the public `Output<T>` surface. */
 interface PromisableOutput<T> {
   promise(withUnknowns?: boolean): Promise<T>;
+  /** Also internal. A resource output that doesn't exist yet during preview
+   * has `isKnown` false and a plain `undefined` value - not the sentinel. */
+  readonly isKnown: Promise<boolean>;
 }
 
 /**
@@ -78,7 +81,17 @@ const known = <T>(value: T): Option.Option<T> =>
 export const fromOutputOption = <T>(
   output: pulumi.Output<T>
 ): Effect.Effect<Option.Option<T>, PulumiError> =>
-  Effect.map(fromOutput(output), known);
+  Effect.tryPromise({
+    try: async () => {
+      const internal = output as unknown as PromisableOutput<T>;
+      const [value, isKnown] = await Promise.all([
+        internal.promise(true),
+        internal.isKnown,
+      ]);
+      return isKnown ? known(value) : Option.none<T>();
+    },
+    catch: (cause) => new PulumiError({ cause }),
+  });
 
 /**
  * {@link fromOutputs} with each field as its own `Option`: during `preview`,

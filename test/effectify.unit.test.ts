@@ -559,6 +559,20 @@ describe("output bridge - preview unknowns", () => {
     })
   );
 
+  it.effect(
+    "fromOutputOption yields None for a not-yet-known resource output",
+    () =>
+      Effect.gen(function* () {
+        // How a real resource output looks during preview: isKnown is false and
+        // the value is plain `undefined`, not the unknown sentinel.
+        const previewShaped = unknownOutput<string>().apply(() => "never");
+        expect(yield* fromOutput(previewShaped)).toBeUndefined();
+        expect(Option.isNone(yield* fromOutputOption(previewShaped))).toBe(
+          true
+        );
+      })
+  );
+
   it.effect("fromOutputOption yields None when an unknown is nested", () =>
     Effect.gen(function* () {
       const value = yield* fromOutputOption(
@@ -577,6 +591,10 @@ describe("output bridge - preview unknowns", () => {
         id: pulumi.output("bucket-id"),
         arn: unknownOutput<string>(),
       });
+      const { name } = yield* fromOutputsOption({
+        name: unknownOutput<string>().apply(() => "never"),
+      });
+      expect(Option.isNone(name)).toBe(true);
       const typed: Option.Option<string> = arn;
       expect(id).toEqual(Option.some("bucket-id"));
       expect(Option.isNone(typed)).toBe(true);
