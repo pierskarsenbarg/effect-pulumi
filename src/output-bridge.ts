@@ -1,5 +1,5 @@
 import * as pulumi from "@pulumi/pulumi";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { PulumiError } from "./errors.js";
 
 /** `Output.promise()` is how the Pulumi runtime itself gets a settled value out
@@ -27,7 +27,8 @@ interface PromisableOutput<T> {
  *
  * @remarks Reading an Output only makes sense inside a running Pulumi program.
  * During `preview` the value may be the unknown sentinel rather than real data,
- * so don't branch on it to decide what to create.
+ * so don't branch on it to decide what to create - or use
+ * {@link fromOutputOption}, which makes that case explicit.
  */
 export const fromOutput = <T>(
   output: pulumi.Output<T>
@@ -59,3 +60,54 @@ export const fromOutputs = <T extends { [K in keyof T]: pulumi.Output<any> }>(
   outputs: T
 ): Effect.Effect<{ [K in keyof T]: pulumi.Unwrap<T[K]> }, PulumiError> =>
   fromOutput(pulumi.all(outputs) as pulumi.Output<any>);
+
+const known = <T>(value: T): Option.Option<T> =>
+  pulumi.containsUnknowns(value) ? Option.none() : Option.some(value);
+
+/**
+ * {@link fromOutput} for code that may run during `preview`: `None` when the
+ * value is not yet known (or contains an unknown anywhere inside it), instead
+ * of Pulumi's unknown sentinel typed as `T`.
+ *
+ * @example
+ * ```ts
+ * const ip = yield* fromOutputOption(server.publicIp);
+ * if (Option.isSome(ip)) yield* Effect.log(`server at ${ip.value}`);
+ * ```
+ */
+export const fromOutputOption = <T>(
+  output: pulumi.Output<T>
+): Effect.Effect<Option.Option<T>, PulumiError> =>
+  Effect.map(fromOutput(output), known);
+
+/**
+ * {@link fromOutputs} with each field as its own `Option`: during `preview`,
+ * fields that are already known stay usable and only the unknown ones are
+ * `None`.
+ *
+ * @example
+ * ```ts
+ * const { id, arn } = yield* fromOutputsOption({ id: bucket.id, arn: bucket.arn });
+ * ```
+ */
+export const fromOutputsOption = <
+  T extends { [K in keyof T]: pulumi.Output<any> },
+>(
+  outputs: T
+): Effect.Effect<
+  { [K in keyof T]: Option.Option<pulumi.Unwrap<T[K]>> },
+  PulumiError
+> =>
+  Effect.map(fromOutputs(outputs), (resolved) => {
+    // pulumi.all keeps known fields and marks only unknown ones, but guard
+    // against the whole record coming back as the sentinel.
+    const record = pulumi.isUnknown(resolved)
+      ? ({} as Record<string, unknown>)
+      : (resolved as Record<string, unknown>);
+    return Object.fromEntries(
+      Object.keys(outputs).map((key) => [
+        key,
+        key in record ? known(record[key]) : Option.none(),
+      ])
+    ) as { [K in keyof T]: Option.Option<pulumi.Unwrap<T[K]>> };
+  });
