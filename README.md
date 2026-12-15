@@ -89,10 +89,11 @@ component) and `resourceName` the name you gave it, so the message reads
 like `aws:s3/bucket:Bucket "assets": <provider error>`.
 
 During `pulumi preview`, an Output of a resource that doesn't exist yet has no
-value, and `fromOutput` / `fromOutputs` hand back Pulumi's unknown placeholder
-typed as the real value. Where that matters, use `fromOutputOption` /
-`fromOutputsOption`: they yield `Option.none()` for unknown values (per field,
-for the record form) and `Option.some(value)` otherwise.
+value, but `fromOutput` / `fromOutputs` still hand back something typed as the
+real value - `undefined` or Pulumi's unknown placeholder. Where that matters,
+use `fromOutputOption` / `fromOutputsOption`: they yield `Option.none()` for
+unknown values (per field, for the record form) and `Option.some(value)`
+otherwise.
 
 Pulumi's TypeScript programs default to CommonJS (no `"type": "module"` in
 `package.json`), where top-level `await` isn't available. `fromOutput` and

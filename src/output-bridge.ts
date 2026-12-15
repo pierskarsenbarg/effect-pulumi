@@ -29,7 +29,7 @@ interface PromisableOutput<T> {
  * ```
  *
  * @remarks Reading an Output only makes sense inside a running Pulumi program.
- * During `preview` the value may be the unknown sentinel rather than real data,
+ * During `preview` the value may be `undefined` or the unknown sentinel,
  * so don't branch on it to decide what to create - or use
  * {@link fromOutputOption}, which makes that case explicit.
  */
