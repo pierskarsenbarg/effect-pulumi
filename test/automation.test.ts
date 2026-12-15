@@ -12,7 +12,7 @@
  */
 import { beforeEach, describe, expect, vi } from "vitest";
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import type { ConfigMap } from "@pulumi/pulumi/automation/index.js";
 import {
   AutomationError,
@@ -41,6 +41,7 @@ type Stage =
 const h = vi.hoisted(() => ({
   calls: [] as string[],
   failAt: null as string | null,
+  hangAt: null as string | null,
   createArgs: undefined as any,
   createWorkspaceOpts: undefined as any,
   passed: {} as Partial<Record<Stage, unknown>>,
@@ -64,6 +65,23 @@ vi.mock("@pulumi/pulumi/automation/index.js", () => {
     if (h.failAt === name) throw new Error(`boom:${name}`);
   };
 
+  // Stands in for a long-running CLI process: settles only once its signal
+  // aborts, and then only after a delay, like a graceful SIGINT shutdown.
+  // oxlint-disable-next-line unicorn/consistent-function-scoping
+  const maybeHang = async (name: Stage, opts?: unknown) => {
+    if (h.hangAt !== name) return;
+    const signal = (opts as { signal?: AbortSignal } | undefined)?.signal;
+    await new Promise<void>((resolve) => {
+      signal?.addEventListener("abort", () =>
+        setTimeout(() => {
+          h.calls.push(`exited:${name}`);
+          resolve();
+        }, 20)
+      );
+    });
+    throw new Error(`cancelled:${name}`);
+  };
+
   const stack = {
     name: "the-stack",
     workspace: {
@@ -78,10 +96,12 @@ vi.mock("@pulumi/pulumi/automation/index.js", () => {
     },
     preview: async (opts?: unknown) => {
       record("preview", opts);
+      await maybeHang("preview", opts);
       return h.previewResult;
     },
     refresh: async (opts?: unknown) => {
       record("refresh", opts);
+      await maybeHang("refresh", opts);
       return h.refreshResult;
     },
     outputs: async () => {
@@ -90,10 +110,12 @@ vi.mock("@pulumi/pulumi/automation/index.js", () => {
     },
     up: async (opts?: unknown) => {
       record("up", opts);
+      await maybeHang("up", opts);
       return h.upResult;
     },
     destroy: async (opts?: unknown) => {
       record("destroy", opts);
+      await maybeHang("destroy", opts);
       return { summary: { result: "succeeded" } };
     },
   };
@@ -119,11 +141,20 @@ const inlineOpts = {
 /** Stage names only, dropping the `removeStack:<name>` detail entries. */
 const stages = () => h.calls.filter((c) => !c.includes(":"));
 
+/** The options an operation received, minus the cancellation signal this
+ * library adds - i.e. exactly what the caller's options contributed. */
+const forwarded = (stage: Stage) => {
+  const { signal, ...rest } = h.passed[stage] as { signal?: AbortSignal };
+  expect(signal).toBeInstanceOf(AbortSignal);
+  return rest;
+};
+
 const getStack = () => deploy(inlineOpts).pipe(Effect.map((d) => d.stack));
 
 beforeEach(() => {
   h.calls = [];
   h.failAt = null;
+  h.hangAt = null;
   h.createArgs = undefined;
   h.createWorkspaceOpts = undefined;
   h.passed = {};
@@ -226,7 +257,7 @@ describe("options passthrough", () => {
     Effect.gen(function* () {
       const up = { onOutput: () => {}, message: "ship it" };
       yield* deploy({ ...inlineOpts, up });
-      expect(h.passed.up).toBe(up);
+      expect(forwarded("up")).toEqual(up);
     })
   );
 
@@ -234,14 +265,14 @@ describe("options passthrough", () => {
     Effect.gen(function* () {
       const preview = { onOutput: () => {}, expectNoChanges: true };
       yield* deploy({ ...inlineOpts, preview });
-      expect(h.passed.preview).toBe(preview);
+      expect(forwarded("preview")).toEqual(preview);
     })
   );
 
   it.effect("passes no preview options when preview is just `true`", () =>
     Effect.gen(function* () {
       yield* deploy({ ...inlineOpts, preview: true });
-      expect(h.passed.preview).toBeUndefined();
+      expect(forwarded("preview")).toEqual({});
     })
   );
 
@@ -250,11 +281,11 @@ describe("options passthrough", () => {
       // Regression guard: up/preview/destroy each used to hardcode
       // `onOutput: () => {}`, so nothing could be streamed to the caller.
       yield* deploy(inlineOpts);
-      expect(h.passed.up).toBeUndefined();
+      expect(forwarded("up")).toEqual({});
 
       const stack = yield* getStack();
       yield* destroyStack(stack);
-      expect(h.passed.destroy).toBeUndefined();
+      expect(forwarded("destroy")).toEqual({});
     })
   );
 
@@ -266,7 +297,7 @@ describe("options passthrough", () => {
 
       yield* teardownStack(stack, { destroy: destroyOpts, remove: removeOpts });
 
-      expect(h.passed.destroy).toBe(destroyOpts);
+      expect(forwarded("destroy")).toEqual(destroyOpts);
       expect(h.passed.removeStack).toBe(removeOpts);
     })
   );
@@ -280,8 +311,8 @@ describe("options passthrough", () => {
       yield* upStack(stack, upOpts);
       yield* previewStack(stack, previewOpts);
 
-      expect(h.passed.up).toBe(upOpts);
-      expect(h.passed.preview).toBe(previewOpts);
+      expect(forwarded("up")).toEqual(upOpts);
+      expect(forwarded("preview")).toEqual(previewOpts);
     })
   );
 });
@@ -360,7 +391,7 @@ describe("refresh and outputs", () => {
 
       const result = yield* refreshStack(stack, refreshOpts);
 
-      expect(h.passed.refresh).toBe(refreshOpts);
+      expect(forwarded("refresh")).toEqual(refreshOpts);
       expect(result).toBe(h.refreshResult);
     })
   );
@@ -369,7 +400,7 @@ describe("refresh and outputs", () => {
     Effect.gen(function* () {
       const stack = yield* getStack();
       yield* refreshStack(stack);
-      expect(h.passed.refresh).toBeUndefined();
+      expect(forwarded("refresh")).toEqual({});
     })
   );
 
@@ -478,6 +509,68 @@ describe("teardown", () => {
       const error = yield* Effect.flip(removeStack(stack));
       expect(error).toBeInstanceOf(AutomationError);
       expect(error.stage).toBe("removeStack");
+    })
+  );
+});
+
+describe("cancellation on interrupt", () => {
+  const ops = [
+    ["up", upStack],
+    ["preview", previewStack],
+    ["refresh", refreshStack],
+    ["destroy", destroyStack],
+  ] as const;
+
+  /** Let the forked operation start and register its abort listener. */
+  const tick = Effect.promise(() => new Promise((r) => setTimeout(r, 0)));
+
+  for (const [stage, op] of ops) {
+    it.live(`${stage}: interrupting aborts the CLI and waits for it`, () =>
+      Effect.gen(function* () {
+        const stack = yield* getStack();
+        h.hangAt = stage;
+
+        const fiber = yield* Effect.forkChild(op(stack));
+        yield* tick;
+        const signal = (h.passed[stage] as { signal: AbortSignal }).signal;
+        expect(signal.aborted).toBe(false);
+
+        yield* Fiber.interrupt(fiber);
+
+        expect(signal.aborted).toBe(true);
+        // Regression guard: the interruption must not complete until the
+        // CLI has exited, or a teardown would race the stack lock.
+        expect(h.calls).toContain(`exited:${stage}`);
+      })
+    );
+  }
+
+  it.live("a caller's own signal still cancels the operation", () =>
+    Effect.gen(function* () {
+      const stack = yield* getStack();
+      h.hangAt = "up";
+      const controller = new AbortController();
+
+      const fiber = yield* Effect.forkChild(
+        Effect.flip(upStack(stack, { signal: controller.signal }))
+      );
+      yield* tick;
+      controller.abort();
+      const error = yield* Fiber.join(fiber);
+
+      expect(error).toBeInstanceOf(AutomationError);
+      expect(error.stage).toBe("up");
+      expect(h.calls).toContain("exited:up");
+    })
+  );
+
+  it.live("an operation that finishes normally is not aborted", () =>
+    Effect.gen(function* () {
+      const stack = yield* getStack();
+      yield* upStack(stack);
+      expect((h.passed.up as { signal: AbortSignal }).signal.aborted).toBe(
+        false
+      );
     })
   );
 });
