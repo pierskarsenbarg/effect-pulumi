@@ -196,6 +196,15 @@ since been confirmed on a real tag - `v0.3.0`'s registry publisher is
 attestation - and the `NPM_TOKEN` secret has been deleted. Check the same
 publisher field after a release to confirm OIDC is still in use.
 
+**Release-path hardening - don't undo it.** `publish` runs in the `npm`
+environment (required reviewer, `v*` tags only; the environment name is also
+on the npm Trusted Publisher entry) and holds only `id-token: write`; the
+GitHub Release is created by a separate `release` job, so the repo-write token
+never shares a runner with the publish credential. `publish.yml` sets no
+`cache: npm` (cache poisoning into the release path). All actions are pinned
+to commit SHAs with a version comment, which Dependabot keeps current, and
+checkouts use `persist-credentials: false`.
+
 **Keep `registry-url` on the `publish` job's `setup-node` step.** It makes
 `setup-node` write an `.npmrc` with a placeholder `NODE_AUTH_TOKEN` (a dummy
 value, not a credential), which looks like leftover token auth and may be
